@@ -1,0 +1,142 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (defaults to version in module/module.prop)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Verify shell scripts syntax
+        run: |
+          for f in \
+            module/service.sh \
+            module/customize.sh \
+            module/uninstall.sh \
+            module/META-INF/com/google/android/update-binary \
+            scripts/build-root-classes.sh \
+            scripts/pack-module.sh; do
+            sh -n "$f"
+            echo "OK: $f"
+          done
+
+      - name: Verify Java patch compilation and D8 dexing
+        run: |
+          set -eu
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          ANDROID_JAR=$(ls -d "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)
+          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+          echo "Using ANDROID_JAR=$ANDROID_JAR"
+          echo "Using BUILD_TOOLS=$BUILD_TOOLS"
+
+          mkdir -p build/verify/classes build/verify/filtered/com/jamworks/dynamicspot build/verify/dex
+          JAVA_FILES=$(find app-patch/stubs app-patch/src -type f -name '*.java' | sort)
+          javac --release 8 -encoding UTF-8 -cp "$ANDROID_JAR" -d build/verify/classes $JAVA_FILES
+          cp build/verify/classes/com/jamworks/dynamicspot/RootManager*.class \
+             build/verify/classes/com/jamworks/dynamicspot/RootKeepAliveService*.class \
+             build/verify/classes/com/jamworks/dynamicspot/RootBootReceiver*.class \
+             build/verify/filtered/com/jamworks/dynamicspot/
+          "$BUILD_TOOLS/d8" --min-api 28 --lib "$ANDROID_JAR" \
+            --output build/verify/dex \
+            $(find build/verify/filtered -type f -name '*.class' | sort)
+          ls -lh build/verify/dex/classes.dex
+
+      - name: Smoke-test module packaging script
+        run: |
+          set -eu
+          sh scripts/pack-module.sh
+          unzip -t dist/dynamicspot-root-module.zip
+
+      - name: Verify release module archive and APK signature
+        run: |
+          set -eu
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+          ZIP_FILE="releases/dynamicSpot-2.01-root-persistent-module-android11.zip"
+
+          unzip -t "$ZIP_FILE"
+          TMP_APK_DIR=$(mktemp -d)
+          unzip -p "$ZIP_FILE" "system/priv-app/DynamicSpot/DynamicSpot.apk" > "$TMP_APK_DIR/DynamicSpot.apk"
+          "$BUILD_TOOLS/apksigner" verify -v "$TMP_APK_DIR/DynamicSpot.apk"
+          unzip -lv "$TMP_APK_DIR/DynamicSpot.apk" | grep "resources.arsc" | grep -q "Stored"
+          rm -rf "$TMP_APK_DIR"
+
+          (cd releases && sha256sum dynamicSpot-2.01-root-persistent-module-android11.zip) > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG=$(grep '^version=' module/module.prop | cut -d= -f2 | tr -d '\r')
+          fi
+
+          ZIP_FILE="releases/dynamicSpot-2.01-root-persistent-module-android11.zip"
+          SIZE_BYTES=$(stat -c '%s' "$ZIP_FILE")
+          SHA256=$(awk '{print $1}' SHA256SUMS.txt)
+          VER_CODE=$(grep '^versionCode=' module/module.prop | cut -d= -f2 | tr -d '\r')
+
+          cat > /tmp/release_notes.md <<EOF
+          ## 直接下载成品（Magisk / KernelSU / APatch）
+
+          下载下方 **Assets** 中的 **\`dynamicSpot-2.01-root-persistent-module-android11.zip\`** 即可直接刷入使用，无需自行编译。
+
+          ### 文件校验
+          - **文件名**：\`dynamicSpot-2.01-root-persistent-module-android11.zip\`
+          - **版本**：\`${TAG}\` (\`versionCode=${VER_CODE}\`)
+          - **文件大小**：\`${SIZE_BYTES}\` 字节
+          - **SHA-256**：\`${SHA256}\`
+          - **适用环境**：Android 9+（重点验证 Android 11 / API 30、ColorOS 11 / Realme UI 2.0、Magisk 20.4+ / 30.x、KernelSU、APatch）
+
+          ### 核心特性
+          - \`/system/priv-app\` + \`android:persistent="true"\` 系统常驻（\`-800\` 优先级），降低低内存设备 \`lmkd\` 查杀概率
+          - 预置 \`privapp-permissions\` 与 \`sysconfig\` 系统级白名单
+          - 应用内 Root 直授通知监听、无障碍、电池优化与 AppOps，无 Root 自动回退系统设置页
+          - 进程外独立 \`service.sh\` 守护（刷新 \`oom_score_adj=-900\`、检测掉线自动重绑无障碍与通知监听、尊重 App 内关闭总开关）
+
+          ### 刷入说明
+          1. 若设备已安装其他来源或不同签名的 dynamicSpot，请先卸载（同签名直装版 \`200142\` 可直接升级保留配置）。
+          2. 在 Magisk / KernelSU / APatch 中选择本地模块安装 \`dynamicSpot-2.01-root-persistent-module-android11.zip\` 并重启。
+          3. **切勿**将 \`com.jamworks.dynamicspot\` 加入 Magisk Zygisk 排除列表（DenyList）。
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "$ZIP_FILE" SHA256SUMS.txt
+            gh release edit "$TAG" \
+              --latest \
+              --title "${TAG} — dynamicSpot Root 系统常驻守护模块 (Android 11+)" \
+              --notes-file /tmp/release_notes.md
+          else
+            gh release create "$TAG" \
+              --target "${GITHUB_SHA}" \
+              --latest \
+              --title "${TAG} — dynamicSpot Root 系统常驻守护模块 (Android 11+)" \
+              --notes-file /tmp/release_notes.md \
+              "$ZIP_FILE" SHA256SUMS.txt
+          fi
