@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<config>
+    <allow-in-power-save package="com.jamworks.dynamicspot"/>
+    <allow-in-data-usage-save package="com.jamworks.dynamicspot"/>
+    <allow-implicit-broadcast action="com.jamworks.dynamicspot.ACTION_ROOT_KEEPALIVE_TICK"/>
+</config>

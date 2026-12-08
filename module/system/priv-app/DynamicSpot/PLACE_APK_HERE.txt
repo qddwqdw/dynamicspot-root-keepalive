@@ -1,0 +1,5 @@
+此处用于放置你自行构建并签名的 `DynamicSpot.apk`（需确保清单中已配置 `android:persistent="true"`，并与仓库内 `system/etc/permissions/privapp-permissions-com.jamworks.dynamicspot.xml` 一致）。
+
+如果只想制作「纯外置 Root 守护模块（不挂载系统应用、搭配已安装的用户版 APK 使用）」，可在打包前删除 `module/system/priv-app/` 和 `module/system/etc/permissions/` 目录，仅保留 `sysconfig` 白名单与 `service.sh` 守护脚本即可。
+
+注意：本开源仓库不包含任何第三方闭源 APK 本体或反编译代码。

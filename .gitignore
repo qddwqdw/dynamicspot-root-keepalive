@@ -1,0 +1,10 @@
+*.apk
+*.zip
+!releases/*.zip
+*.keystore
+*.jks
+build/
+dist/
+.DS_Store
+__pycache__/
+*.tmp

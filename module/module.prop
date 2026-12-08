@@ -1,0 +1,6 @@
+id=dynamicspot_root_persistent
+name=dynamicSpot Root 系统常驻守护模块 (Android 11+)
+version=v2.01-root-mod1
+versionCode=200143
+author=Antigravity
+description=将 dynamicSpot 2.01 挂载为 /system/priv-app 系统特权常驻应用 (persistent=-800) + 系统白名单 + 进程外独立 Root 守护与无障碍/通知自动重绑，适配低内存与 ColorOS/Android 11。
